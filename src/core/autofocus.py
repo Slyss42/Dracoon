@@ -14,11 +14,14 @@ Méthodes fournies :
 import asyncio
 import threading
 import time
+from datetime import datetime, timezone
 
 from PyQt6.QtCore import QTimer
 
-from core.config import WIN32_OK, WINSDK_OK, NOTIF_TYPES, _is_dofus_pid, TITLE_PATTERN, LOADING_PATTERN, LAUNCH_PATTERN, RECONNECT_MAX_RETRY, shortened_titles
-from core.windows import focus_dofus_window, list_dofus_windows, extract_pseudo_from_title
+from core.config import WIN32_OK, WINSDK_OK, NOTIF_TYPES, _is_dofus_pid, TITLE_PATTERN, LOADING_PATTERN, LAUNCH_PATTERN, RECONNECT_MAX_RETRY, shortened_titles, log_dir
+from core.autoaccept import try_accept, NotifTrace, get_logger
+from core.windows import focus_dofus_window, list_dofus_windows, extract_pseudo_from_title, get_dofus_windows, focus_window
+from core.i18n import t
 from core.icons import set_window_icon, _restore_original_icon
 try:
     import win32gui, win32process, win32con
@@ -79,7 +82,10 @@ class AutoFocusCoreMixin:
         threading.Thread(target=self._run_async_loop, daemon=True).start()
         threading.Thread(target=self._watch_windows,  daemon=True).start()
 
-    def _stop(self):
+    def _stop(self, force: bool = False):
+        # L'acceptation automatique a besoin du moteur, même sans aucun autofocus.
+        if self._autoaccept and not force:
+            return
         self._running = False
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._loop.stop)
@@ -281,6 +287,60 @@ class AutoFocusCoreMixin:
             time.sleep(0.3)
 
     # ------------------------------------------------------------------
+    # Acceptation automatique
+    # ------------------------------------------------------------------
+
+    def _try_auto_accept(self, notif) -> tuple[bool, NotifTrace]:
+        """(acceptée, chronomètre). Ne lève jamais : au moindre souci → autofocus."""
+        try:
+            age_ms = (datetime.now(timezone.utc) - notif.creation_time).total_seconds() * 1000
+        except Exception:
+            age_ms = None
+        trace = NotifTrace(notif.id, detect_ms=age_ms)
+        if not self._autoaccept:
+            trace.set(result="BYPASS:OFF")
+            return False, trace
+        try:
+            binding = notif.notification.visual.get_binding(
+                winnot.KnownNotificationBindings.toast_generic)
+            texts = [e.text for e in binding.get_text_elements()]
+            title, body = texts[0], texts[1]
+            app_id = notif.app_info.app_user_model_id
+        except Exception as e:
+            trace.set(result="BYPASS:READ", error=repr(e))
+            return False, trace
+
+        accepted = try_accept(
+            enabled=True, app_id=app_id, title=title, body=body,
+            notif_id=notif.id, age_ms=age_ms,
+            list_windows=self._connected_windows,
+            pid_of=lambda h: win32process.GetWindowThreadProcessId(h)[1],
+            is_dofus_pid=_is_dofus_pid, trace=trace,
+            on_accept=self._return_to_sender if self._autoaccept_return else None)
+        return accepted, trace
+
+    def _return_to_sender(self, sender_hwnd: int, recipient_hwnd: int):
+        """Après acceptation, remet le personnage à l'origine de la demande au premier plan."""
+        def run():
+            # Le jeu passe d'abord le destinataire devant : on l'attend (1,5 s max).
+            limit = time.monotonic() + 1.5
+            while time.monotonic() < limit and win32gui.GetForegroundWindow() != recipient_hwnd:
+                time.sleep(0.02)
+            time.sleep(0.1)
+            ok, detail = focus_window(sender_hwnd)
+            if not ok:
+                self.log_msg(f"Retour au demandeur impossible : {detail}", "warn")
+        threading.Thread(target=run, daemon=True).start()
+
+    def _connected_windows(self) -> list[tuple[int, str]]:
+        return [(h, p) for h, p in get_dofus_windows()
+                if p != t("tab.personnages.loading")]
+
+    def _log_trace(self, trace: NotifTrace):
+        line = trace.line()
+        get_logger(log_dir()).info(line)
+
+    # ------------------------------------------------------------------
     # Écoute des notifications (moteur principal)
     # ------------------------------------------------------------------
 
@@ -385,7 +445,7 @@ class AutoFocusCoreMixin:
             QTimer.singleShot(0, lambda: self.log_msg(
                 "Moteur arrêté : L'application n'a pas les droits nécessaires. "
                 "Activez-les dans vos Paramètres Windows.", "error"))
-            QTimer.singleShot(0, self._stop)
+            QTimer.singleShot(0, lambda: self._stop(force=True))
             return
 
         seen_ids: set[int] = set()
@@ -406,8 +466,10 @@ class AutoFocusCoreMixin:
             token = listener.add_notification_changed(on_notif_changed)
             use_events = True
             self.log_msg("Mode event-driven actif (détection instantanée).", "ok")
+            get_logger(log_dir()).info("listener=events")
         except Exception:
             self.log_msg("Mode polling actif (0.3 s).", "dim")
+            get_logger(log_dir()).info("listener=polling interval=300ms")
 
         try:
             while self._running:
@@ -437,90 +499,99 @@ class AutoFocusCoreMixin:
                         seen_ids.add(notif.id)
                         seen_order.append(notif.id)
 
+                        accepted, trace = self._try_auto_accept(notif)
                         if self.remove_notif_var.get():
                             try:
                                 listener.remove_notification(notif.id)
                             except Exception:
                                 pass
+                        if accepted:
+                            self._log_trace(trace)
+                            continue
+
                         try:
-                            binding = notif.notification.visual.get_binding(
-                                winnot.KnownNotificationBindings.toast_generic)
-                            if binding is None:
-                                continue
+                            try:
+                                binding = notif.notification.visual.get_binding(
+                                    winnot.KnownNotificationBindings.toast_generic)
+                                if binding is None:
+                                    continue
 
-                            elements = [e.text for e in binding.get_text_elements()]
-                            if not elements:
-                                continue
+                                elements = [e.text for e in binding.get_text_elements()]
+                                if not elements:
+                                    continue
 
-                            notif_title = elements[0]
-                            notif_body  = elements[1] if len(elements) > 1 else ""
+                                notif_title = elements[0]
+                                notif_body  = elements[1] if len(elements) > 1 else ""
 
-                            #pseudo = extract_pseudo_from_title(notif_title)
-                            #if not pseudo:
-                                #continue
+                                #pseudo = extract_pseudo_from_title(notif_title)
+                                #if not pseudo:
+                                    #continue
                             
-                            pseudo = notif_title.split(" - ")[0].strip()
-                            if not pseudo:
-                                continue
-
-                            matched_type  = None
-                            matched_emoji = "🔔"
-                            for type_key, patterns, emoji in NOTIF_TYPES:
-                                if any(p.search(notif_body) for p in patterns):
-                                    matched_type  = type_key
-                                    matched_emoji = emoji
-                                    break
-
-                            if matched_type is None:
-                                continue
-
-                            if not self.type_vars[matched_type].get():
-                                continue
-
-                            if self._char_af_overrides:
-                                _ov = self._char_af_overrides.get(pseudo)
-                                if _ov is not None and _ov.get(matched_type) is False:
+                                pseudo = notif_title.split(" - ")[0].strip()
+                                if not pseudo:
                                     continue
 
-                            # ── Dradidas ──────────────────────────────────────
-                            if matched_type == "combat" and self._dradidas_manager.has_active_skips():
-                                _skip, _left = self._dradidas_manager.should_skip_combat(pseudo)
-                                if _skip:
-                                    _tours = "tour" if _left <= 1 else "tours"
-                                    QTimer.singleShot(0, lambda p=pseudo, l=_left, t=_tours: self.log_msg(
-                                        f"🌿 [DRADIDAS] {p} — tour ignoré ({l} {t} restant{'s' if l > 1 else ''})",
-                                        "dim"))
-                                    if hasattr(self, "_refresh_dradidas_badges"):
-                                        QTimer.singleShot(0, self._refresh_dradidas_badges)
+                                matched_type  = None
+                                matched_emoji = "🔔"
+                                for type_key, patterns, emoji in NOTIF_TYPES:
+                                    if any(p.search(notif_body) for p in patterns):
+                                        matched_type  = type_key
+                                        matched_emoji = emoji
+                                        break
+
+                                if matched_type is None:
                                     continue
 
-                            self._n_matches += 1
-                            QTimer.singleShot(0, lambda me=matched_emoji, mt=matched_type, p=pseudo, b=notif_body:
-                                self.log_msg(f"{me} [{mt.upper()}] {p} — {b}", "info"))
+                                if not self.type_vars[matched_type].get():
+                                    continue
 
-                            if WIN32_OK:
-                                try:
-                                    _fg = win32gui.GetForegroundWindow()
-                                    if _fg:
-                                        self._prev_hwnd = _fg
-                                except Exception:
-                                    pass
+                                if self._char_af_overrides:
+                                    _ov = self._char_af_overrides.get(pseudo)
+                                    if _ov is not None and _ov.get(matched_type) is False:
+                                        continue
 
-                            ok, detail = focus_dofus_window(pseudo)
-                            if ok:
-                                self._n_focus += 1
-                                QTimer.singleShot(0, lambda d=detail: self.log_msg(f"  ✓ Focus : {d}", "ok"))
-                            else:
-                                QTimer.singleShot(0, lambda d=detail: self.log_msg(f"  ✗ {d}", "error"))
-                                if self.debug_var.get():
-                                    wins = list_dofus_windows()
-                                    for w in wins:
-                                        QTimer.singleShot(0, lambda ww=w: self.log_msg(
-                                            f"    Fenêtre dispo : {repr(ww)}", "debug"))
+                                # ── Dradidas ──────────────────────────────────────
+                                if matched_type == "combat" and self._dradidas_manager.has_active_skips():
+                                    _skip, _left = self._dradidas_manager.should_skip_combat(pseudo)
+                                    if _skip:
+                                        _tours = "tour" if _left <= 1 else "tours"
+                                        QTimer.singleShot(0, lambda p=pseudo, l=_left, t=_tours: self.log_msg(
+                                            f"🌿 [DRADIDAS] {p} — tour ignoré ({l} {t} restant{'s' if l > 1 else ''})",
+                                            "dim"))
+                                        if hasattr(self, "_refresh_dradidas_badges"):
+                                            QTimer.singleShot(0, self._refresh_dradidas_badges)
+                                        continue
 
-                        except Exception as e:
-                            QTimer.singleShot(0, lambda ex=e: self.log_msg(
-                                f"[debug] Exception notif : {ex}", "error"))
+                                self._n_matches += 1
+                                QTimer.singleShot(0, lambda me=matched_emoji, mt=matched_type, p=pseudo, b=notif_body:
+                                    self.log_msg(f"{me} [{mt.upper()}] {p} — {b}", "info"))
+
+                                if WIN32_OK:
+                                    try:
+                                        _fg = win32gui.GetForegroundWindow()
+                                        if _fg:
+                                            self._prev_hwnd = _fg
+                                    except Exception:
+                                        pass
+
+                                ok, detail = focus_dofus_window(pseudo)
+                                if ok:
+                                    self._n_focus += 1
+                                    QTimer.singleShot(0, lambda d=detail: self.log_msg(f"  ✓ Focus : {d}", "ok"))
+                                else:
+                                    QTimer.singleShot(0, lambda d=detail: self.log_msg(f"  ✗ {d}", "error"))
+                                    if self.debug_var.get():
+                                        wins = list_dofus_windows()
+                                        for w in wins:
+                                            QTimer.singleShot(0, lambda ww=w: self.log_msg(
+                                                f"    Fenêtre dispo : {repr(ww)}", "debug"))
+
+                            except Exception as e:
+                                QTimer.singleShot(0, lambda ex=e: self.log_msg(
+                                    f"[debug] Exception notif : {ex}", "error"))
+                        finally:
+                            trace.mark("focus_path")
+                            self._log_trace(trace)
 
                     if len(seen_order) > 500:
                         drop = seen_order[:-250]
