@@ -18,7 +18,7 @@ import winreg
 # ─── Type build ─────────────────────────────────────────────────────────
 APP_UPDATE_MODE = "onefile"  # ou "onedir" ou "onefile" — à changer manuellement selon le build (voir README_UPDATER.md §5)
 # ─── Onglet Info ─────────────────────────────────────────────────────────
-APP_VERSION = "4.0.12"
+APP_VERSION = "4.0.13"
 APP_GITHUB  = "https://github.com/Slyss42/Dracoon"
 APP_TWITTER = "https://x.com/Slyss42"
 
@@ -176,6 +176,22 @@ _TYPE_ORDER = [
 # ─── Constantes pour Logique Autofocus ────────────────────────────────────────────────────
 POLL_INTERVAL = 0.1
 
+# Acceptation automatique : le corps ENTIER doit correspondre (fullmatch).
+# Seul le français est couvert.
+_S = r"(?P<sender>\S+)"
+_Q = r"\s+Acceptes-tu ?\?"
+_A = r"['’]"
+
+# Corps ENTIER (fullmatch). Seul le français est couvert : les libellés en/es
+# restent à relever sur de vraies notifications.
+INVITE_PATTERNS = (
+    ("groupe",  re.compile(_S + r" t" + _A + r"invite à rejoindre son groupe\." + _Q)),
+    ("guilde",  re.compile(_S + r" t" + _A + r"invite à rejoindre sa guilde \(.+\)\.?" + _Q)),
+    ("craft",   re.compile(_S + r" t" + _A + r"invite à rejoindre son atelier\." + _Q)),
+    ("defi",    re.compile(_S + r" te défie\." + _Q)),
+    ("echange", re.compile(_S + r" te propose de faire un échange\." + _Q)),
+)
+
 NOTIF_TYPES = [
     ("combat", [
         re.compile(r"de jouer",                             re.IGNORECASE),
@@ -299,7 +315,8 @@ def build_config(shortcut_next, shortcut_prev, shortcut_back,
                   check_update_on_launch=True, shortcut_spotlight=None,
                   spotlight_enabled=True,
                   reconnect_on_crash=True, reconnect_timeout=6,
-                  easyconome_data=None, shortcut_easyconome=None, easyconome_enabled=True) -> dict:
+                  easyconome_data=None, shortcut_easyconome=None, easyconome_enabled=True,
+                  autoaccept=False, autoaccept_return=False) -> dict:
                  
     return {
         "shortcut_next":     shortcut_next,
@@ -333,6 +350,8 @@ def build_config(shortcut_next, shortcut_prev, shortcut_back,
         "easyconome_data":     easyconome_data or "",
         "shortcut_easyconome": shortcut_easyconome,
         "easyconome_enabled":  "1" if easyconome_enabled else "0",
+        "autoaccept":          "1" if autoaccept else "0",
+        "autoaccept_return":   "1" if autoaccept_return else "0",
     }
 
 def load_config() -> dict:
