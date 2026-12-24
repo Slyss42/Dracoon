@@ -106,6 +106,7 @@ class TabPersonnagesMixin(PresetsMixin, AvatarMixin, CharRowMixin, AutoFocusMixi
         outer_layout.addWidget(self._build_legend())
 
         # ── Zone presets + footer ─────────────────────────────────────
+        outer_layout.addWidget(self._build_autoaccept_checkbox())
         outer_layout.addWidget(self._build_preset_zone())
 
         # ── Compteurs internes pour _listen ──────────────────────────
