@@ -12,9 +12,10 @@ Méthodes fournies :
   - _rebuild_af_char_list
 """
 
-from PyQt6.QtWidgets import QPushButton
+from PyQt6.QtWidgets import QCheckBox, QPushButton, QVBoxLayout, QWidget
 
 from core.autofocus import AutoFocusCoreMixin
+from core.i18n import t
 
 class AutoFocusMixin(AutoFocusCoreMixin):
     """
@@ -99,6 +100,51 @@ class AutoFocusMixin(AutoFocusCoreMixin):
             self._stop()
 
         self._rebuild_char_list()
+
+    # ------------------------------------------------------------------
+    # Acceptation automatique
+    # ------------------------------------------------------------------
+
+    def _build_autoaccept_checkbox(self) -> QWidget:
+        """Les deux cases de l'acceptation automatique, une ligne chacune."""
+        zone = QWidget()
+        layout = QVBoxLayout(zone)
+        layout.setContentsMargins(0, 2, 0, 2)
+        layout.setSpacing(0)
+
+        def checkbox(key, checked, left, on_toggle):
+            box = QCheckBox(t(f"autoaccept.{key}"))
+            box.setChecked(checked)
+            box.setStyleSheet(f"""
+                QCheckBox {{ color: {self.TEXT}; background: transparent; padding: 2px 16px 2px {left}px; spacing: 8px; }}
+                QCheckBox:disabled {{ color: {self.GRAY}; }}
+                QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {self.GRAY}; border-radius: 3px; }}
+                QCheckBox::indicator:checked {{ background-color: {self.ACCENT}; border-color: {self.ACCENT}; }}
+                QCheckBox::indicator:disabled:checked {{ background-color: {self.GRAY}; }}
+            """)
+            box.toggled.connect(on_toggle)
+            layout.addWidget(box)
+            return box
+
+        main = checkbox("enable", self._autoaccept, 16, self._set_autoaccept)
+        main.setToolTip(t("autoaccept.tooltip"))
+        back = checkbox("return", self._autoaccept_return, 38, self._set_autoaccept_return)
+        back.setToolTip(t("autoaccept.return_tooltip"))
+        back.setEnabled(self._autoaccept)
+        main.toggled.connect(back.setEnabled)
+        return zone
+
+    def _set_autoaccept_return(self, enabled: bool):
+        self._autoaccept_return = enabled
+        self._persist_config()
+
+    def _set_autoaccept(self, enabled: bool):
+        self._autoaccept = enabled
+        self._persist_config()
+        if enabled and not self._running:
+            self._start()
+        elif not enabled and not any(v.get() for v in self.type_vars.values()):
+            self._stop()
 
     # ------------------------------------------------------------------
     # Toggle AutoFocus par personnage / type
