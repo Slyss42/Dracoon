@@ -1,5 +1,9 @@
 {
   "fr": {
+    "autoaccept.return": "Puis revenir au demandeur",
+    "autoaccept.return_tooltip": "Après acceptation, revient sur le personnage qui a fait la demande.",
+    "autoaccept.enable": "Accepter automatiquement les demandes de mes propres personnages",
+    "autoaccept.tooltip": "Clique « Oui » sans changer de fenêtre. Jeu en français uniquement.",
     "app.tray.quitter": "Quitter",
     "app.tray.afficher":"Afficher",
     "app.description": "Dracoon - Gestionnaire de fenêtres Dofus Rétro",
@@ -225,6 +229,10 @@
   },
 
   "en": {
+    "autoaccept.return": "Then return to the requester",
+    "autoaccept.return_tooltip": "After accepting, switches back to the character who sent the request.",
+    "autoaccept.enable": "Automatically accept requests from my own characters",
+    "autoaccept.tooltip": "Clicks \"Yes\" without switching windows. French game client only.",
     "app.tray.afficher": "Show",
     "app.tray.quitter": "Quit",
     "app.description": "Dracoon - Window manager for Dofus Rétro",
@@ -450,6 +458,10 @@
   },
 
   "es": {
+    "autoaccept.return": "Luego volver al solicitante",
+    "autoaccept.return_tooltip": "Tras aceptar, vuelve al personaje que hizo la petición.",
+    "autoaccept.enable": "Aceptar automáticamente las peticiones de mis propios personajes",
+    "autoaccept.tooltip": "Pulsa «Sí» sin cambiar de ventana. Solo con el juego en francés.",
     "app.tray.afficher": "Mostrar",
     "app.tray.quitter": "Salir",
     "app.description": "Dracoon - Administrador de ventanas de Dofus Rétro",
