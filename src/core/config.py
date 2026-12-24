@@ -1,5 +1,6 @@
 import psutil
 
+import time
 import os
 import sys
 import json
@@ -17,7 +18,7 @@ import winreg
 # ─── Type build ─────────────────────────────────────────────────────────
 APP_UPDATE_MODE = "onefile"  # ou "onedir" ou "onefile" — à changer manuellement selon le build (voir README_UPDATER.md §5)
 # ─── Onglet Info ─────────────────────────────────────────────────────────
-APP_VERSION = "4.0.10"
+APP_VERSION = "4.0.12"
 APP_GITHUB  = "https://github.com/Slyss42/Dracoon"
 APP_TWITTER = "https://x.com/Slyss42"
 
@@ -64,13 +65,31 @@ LOADING_PATTERN = re.compile(r"^Dofus Retro\b",      re.IGNORECASE)
 LAUNCH_PATTERN = re.compile(r"^Dofus Retro\s*$", re.IGNORECASE)
 shortened_titles: dict[int, tuple[str, str]] = {}
 
+#def _is_dofus_pid(pid: int) -> bool:
+   # if not PSUTIL_OK:
+      #  return True  # fallback : on ne filtre pas, comportement comme avant
+   # try:
+   #     return "dofus" in psutil.Process(pid).name().lower()
+  #  except Exception:
+ #       return False
+_PID_CACHE: dict[int, tuple[bool, float]] = {}
+_PID_CACHE_TTL = 30.0  # secondes
+
 def _is_dofus_pid(pid: int) -> bool:
     if not PSUTIL_OK:
         return True  # fallback : on ne filtre pas, comportement comme avant
+    now = time.monotonic()
+    cached = _PID_CACHE.get(pid)
+    if cached is not None and cached[1] > now:
+        return cached[0]
     try:
-        return "dofus" in psutil.Process(pid).name().lower()
+        result = "dofus" in psutil.Process(pid).name().lower()
     except Exception:
-        return False
+        return False  # erreur : on ne met PAS en cache, on réessaiera au prochain passage
+    if len(_PID_CACHE) > 500:
+        _PID_CACHE.clear()
+    _PID_CACHE[pid] = (result, now + _PID_CACHE_TTL)
+    return result
 
 class _GUID(ctypes.Structure):
     _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort),
