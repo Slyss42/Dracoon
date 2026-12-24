@@ -314,6 +314,9 @@ class App(
 
         self._prev_hwnd: int | None = None
 
+        self._autoaccept: bool = cfg.get("autoaccept") == "1"
+        self._autoaccept_return: bool = cfg.get("autoaccept_return") == "1"
+
         _raw_skip = cfg.get("char_skip_names", "[]") or "[]"
         try:
             self._char_skip_names: set[str] = set(json.loads(_raw_skip))
@@ -1044,6 +1047,8 @@ class App(
             easyconome_data        = encode_data(self._easyconome_data),
             shortcut_easyconome    = self._shortcut_easyconome,
             easyconome_enabled     = self._easyconome_enabled,
+            autoaccept             = self._autoaccept,
+            autoaccept_return      = self._autoaccept_return,
 
 
         ))
