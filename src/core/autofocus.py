@@ -455,7 +455,11 @@ class AutoFocusCoreMixin:
                             notif_title = elements[0]
                             notif_body  = elements[1] if len(elements) > 1 else ""
 
-                            pseudo = extract_pseudo_from_title(notif_title)
+                            #pseudo = extract_pseudo_from_title(notif_title)
+                            #if not pseudo:
+                                #continue
+                            
+                            pseudo = notif_title.split(" - ")[0].strip()
                             if not pseudo:
                                 continue
 
